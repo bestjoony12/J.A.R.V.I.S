@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>J.A.R.V.I.S</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--c:#2ee6ff;--d:#0d6f8c;--bg:#020a12;--t:#d8faff;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--t);font-family:Orbitron,"Apple SD Gothic Neo",sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%}
+#core{position:fixed;left:50%;top:50%;width:min(62vmin,520px);aspect-ratio:1;transform:translate(-50%,-50%);background:none;border:0;color:var(--t);font:inherit;cursor:pointer}
+#core svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:var(--c)}
+.r{transform-origin:50% 50%;animation:spin 30s linear infinite}
+.r2{animation-duration:12s;animation-direction:reverse}
+@keyframes spin{to{transform:rotate(360deg)}}
+#core b{position:relative;font-size:clamp(14px,3vmin,24px);letter-spacing:.3em;text-shadow:0 0 14px var(--c)}
+.on #core b{font-size:clamp(24px,6vmin,48px);letter-spacing:.05em}
+#status{position:fixed;left:16px;right:16px;bottom:calc(20px + env(safe-area-inset-bottom));text-align:center;font-size:13px;color:var(--c)}
+.hud{position:fixed;opacity:0;visibility:hidden;transition:.6s}
+.on .hud{opacity:1;visibility:visible}
+#time{left:24px;top:calc(20px + env(safe-area-inset-top))}
+#clock{font-size:clamp(28px,5vw,52px);text-shadow:0 0 12px var(--c)}
+#date{font-size:13px;color:var(--c);margin-top:4px}
+#side{right:20px;top:calc(20px + env(safe-area-inset-top));width:min(250px,30vw);display:grid;gap:14px}
+.box{border:1px solid var(--d);background:#06202c99;padding:12px;font-size:12px;line-height:1.8}
+.box h2{font-size:12px;color:var(--c);letter-spacing:.15em}
+.big{font-size:26px}
+#bar{height:5px;background:#123;margin-top:4px}
+#bar i{display:block;height:100%;width:0;background:var(--c)}
+#log{left:24px;bottom:calc(52px + env(safe-area-inset-bottom));font-size:11px;line-height:1.8;color:var(--c);max-width:40vw}
+@media(orientation:portrait){#side{top:auto;bottom:calc(52px + env(safe-area-inset-bottom));width:44vw}#log{max-width:44vw}}
+@media(prefers-reduced-motion:reduce){.r{animation:none}}
+.btn{font:inherit;font-size:12px;color:var(--t);background:#06303f;border:1px solid var(--c);padding:8px 12px;margin:6px 6px 0 0;cursor:pointer}
+.sheet{position:fixed;inset:0;z-index:5;background:#020a12f2;display:flex;overflow:auto;padding:20px}
+.sheet[hidden]{display:none}
+.sheet form{margin:auto;width:min(340px,100%);display:grid;gap:10px}
+.sheet h1{font-size:22px;text-align:center;color:var(--c);letter-spacing:.2em}
+.sheet input{font:16px sans-serif;padding:12px;background:#06202c;color:var(--t);border:1px solid var(--d);width:100%}
+.sheet p{font:13px/1.6 sans-serif;text-align:center;color:var(--c)}
+#gbtn{justify-self:center}
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+
+<button id="core" aria-label="자비스 켜기 또는 대기">
+<svg viewBox="0 0 400 400">
+<circle cx="200" cy="200" r="190" stroke-width="1" opacity=".5"/>
+<circle class="r" cx="200" cy="200" r="172" stroke-width="6" stroke-dasharray="2 14" opacity=".7"/>
+<circle class="r r2" cx="200" cy="200" r="150" stroke-width="3" stroke-dasharray="210 730"/>
+<circle class="r" cx="200" cy="200" r="132" stroke-width="2" stroke-dasharray="6 9" opacity=".6"/>
+<circle id="pulse" cx="200" cy="200" r="100" fill="#0b4aa8" fill-opacity=".55"/>
+</svg>
+<b>J.A.R.V.I.S</b>
+</button>
+
+<div class="hud" id="time"><div id="clock"></div><div id="date"></div></div>
+<aside class="hud" id="side">
+  <div class="box"><h2>배터리</h2><div class="big" id="bat">--</div><div id="bar"><i></i></div></div>
+  <div class="box"><h2>지역 날씨</h2><div class="big" id="temp">--</div><div id="wx">위치를 확인하는 중</div></div>
+  <div class="box"><h2>네트워크</h2><div id="net"></div></div>
+  <div class="box"><h2>오늘 일정</h2><div id="events">아직 연결 전이에요</div>
+    <button class="btn" id="connect">캘린더 연결</button><button class="btn" id="openAdd">일정 추가</button><button class="btn" id="logout">로그아웃</button></div>
+</aside>
+<div class="hud" id="log"></div>
+<div id="status">가운데 원을 한 번 눌러 마이크를 켜 주세요</div>
+
+<script>
+const $=id=>document.getElementById(id);
+let ctx,analyser,data,level=0,first=0,last=0,starting=false;
+
+function log(m){const d=document.createElement('div');d.textContent='> '+m;$('log').append(d);while($('log').children.length>5)$('log').firstChild.remove()}
+function say(t){if(!window.speechSynthesis)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='ko-KR';speechSynthesis.speak(u)}
+
+function toggle(on){
+  if(document.body.classList.contains('on')===on)return;
+  document.body.classList.toggle('on',on);
+  $('status').textContent=on?'원을 누르거나 박수 두 번이면 대기 모드':'박수를 두 번 치면 깨어나요';
+  if(on){log('시스템 가동');say('네, 부르셨어요?');weather()}
+}
+
+async function startMic(){
+  starting=true;
+  try{
+    ctx=new (window.AudioContext||window.webkitAudioContext)();
+    ctx.resume();
+    const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    analyser=ctx.createAnalyser();analyser.fftSize=2048;
+    ctx.createMediaStreamSource(s).connect(analyser);
+    data=new Float32Array(analyser.fftSize);
+    $('status').textContent='박수를 두 번 치면 깨어나요';
+    log('마이크 연결 완료');listen();
+  }catch(e){
+    ctx=null;
+    $('status').textContent='마이크를 쓸 수 없어요. 사파리에서 권한을 허용하거나, 원을 한 번 더 눌러 화면을 여세요';
+  }
+  starting=false;
+}
+
+/* 박수: 주변 소음보다 훨씬 큰 짧은 소리가 0.15~0.8초 간격으로 두 번 */
+let quiet=true,noise=.02;
+function listen(){
+  analyser.getFloatTimeDomainData(data);
+  let peak=0,sum=0;
+  for(const v of data){peak=Math.max(peak,Math.abs(v));sum+=v*v}
+  const rms=Math.sqrt(sum/data.length),now=performance.now();
+  const hit=peak>Math.max(.25,noise*8)&&peak>rms*3.5;
+  if(hit&&quiet&&now-last>150){
+    last=now;quiet=false;
+    const gap=now-first;
+    if(gap>150&&gap<800){first=0;toggle(!document.body.classList.contains('on'))}
+    else first=now;
+  }
+  if(peak<.15)quiet=true;
+  noise=noise*.98+Math.min(rms,.1)*.02;
+  $('pulse').setAttribute('r',100+Math.min(rms*150,28));
+  requestAnimationFrame(listen);
+}
+
+$('core').onclick=()=>{
+  if(starting)return;
+  if(window.speechSynthesis)speechSynthesis.speak(new SpeechSynthesisUtterance(' '));
+  if(!ctx){
+    if($('status').textContent.startsWith('마이크를'))toggle(!document.body.classList.contains('on'));
+    startMic();
+  }else{ctx.resume();toggle(!document.body.classList.contains('on'))}
+};
+
+function tick(){
+  const n=new Date();
+  $('clock').textContent=n.toLocaleTimeString('en-GB');
+  $('date').textContent=n.toLocaleDateString('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'long'});
+}
+setInterval(tick,1000);tick();
+
+function showBat(p){$('bat').textContent=p+'%';document.querySelector('#bar i').style.width=p+'%'}
+const q=new URLSearchParams(location.search).get('battery');
+if(navigator.getBattery)navigator.getBattery().then(b=>{const f=()=>showBat(Math.round(b.level*100));f();b.onlevelchange=f});
+else if(q!==null&&!isNaN(q))showBat(Math.min(100,Math.max(0,Math.round(q))));
+else $('bat').textContent='지원 안 됨';
+
+function net(){$('net').textContent=navigator.onLine?'인터넷 연결됨':'오프라인'}
+addEventListener('online',net);addEventListener('offline',net);net();
+
+function weather(){
+  if(!navigator.geolocation){$('wx').textContent='위치를 지원하지 않아요';return}
+  navigator.geolocation.getCurrentPosition(async p=>{
+    try{
+      const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.coords.latitude.toFixed(2)}&longitude=${p.coords.longitude.toFixed(2)}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&timezone=auto`);
+      const j=await r.json(),c=j.current.weather_code;
+      const name=c===0?'맑음':c<=3?'구름':c<=48?'안개':c<=67?'비':c<=77?'눈':c<=82?'소나기':c<=86?'눈':'뇌우';
+      $('temp').textContent=Math.round(j.current.temperature_2m)+'°C';
+      $('wx').textContent=`${name}, 최고 ${Math.round(j.daily.temperature_2m_max[0])}° 최저 ${Math.round(j.daily.temperature_2m_min[0])}°`;
+    }catch(e){$('wx').textContent='날씨를 불러오지 못했어요'}
+  },()=>$('wx').textContent='위치 권한을 허용해 주세요');
+}
+
+const cv=$('bg'),g=cv.getContext('2d');
+let stars=[];
+function size(){cv.width=innerWidth;cv.height=innerHeight;stars=Array.from({length:90},()=>({x:Math.random()*cv.width,y:Math.random()*cv.height,s:Math.random()*2+.5}))}
+addEventListener('resize',size);size();
+(function draw(){
+  g.clearRect(0,0,cv.width,cv.height);
+  if(document.body.classList.contains('on')){
+    g.fillStyle='#7fdcff66';
+    for(const s of stars){s.y=(s.y+s.s*.15)%cv.height;g.beginPath();g.arc(s.x,s.y,s.s,0,7);g.fill()}
+  }
+  requestAnimationFrame(draw);
+})();
+</script>
+<div class="sheet" id="login"><form id="auth">
+<h1>J.A.R.V.I.S</h1>
+<input id="email" type="email" placeholder="이메일" autocomplete="email" required>
+<input id="pw" type="password" placeholder="비밀번호 (6자 이상)" autocomplete="current-password" minlength="6" required>
+<button class="btn" value="in">로그인</button>
+<button class="btn" value="up">처음이에요, 가입하기</button>
+<div id="gbtn"></div>
+<p id="msg"></p>
+<button class="btn" type="button" id="skip" hidden>로그인 없이 화면만 보기</button>
+</form></div>
+
+<div class="sheet" id="add" hidden><form id="ev">
+<h1>일정 추가</h1>
+<input id="title" placeholder="일정 이름" required>
+<input id="when" type="datetime-local" required>
+<button class="btn">1시간 일정으로 저장</button>
+<button class="btn" type="button" id="cancel">닫기</button>
+</form></div>
+
+<script src="https://accounts.google.com/gsi/client" async></script>
+<script type="module">
+/* ↓↓ 여기 두 곳만 채우면 됩니다 ↓↓ */
+const FIREBASE={apiKey:"",authDomain:"",projectId:"",appId:""};
+const CLIENT_ID="";   // ...apps.googleusercontent.com
+/* ↑↑ */
+const $=id=>document.getElementById(id);
+const msg=t=>$('msg').textContent=t;
+let token=null,tokenClient=null;
+$('skip').onclick=()=>$('login').hidden=true;
+$('openAdd').onclick=()=>{if(!token){$('events').textContent='먼저 캘린더를 연결해 주세요';return}$('add').hidden=false};
+$('cancel').onclick=()=>$('add').hidden=true;
+
+async function api(path,opt={}){
+  const r=await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events'+path,{...opt,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});
+  if(r.status===401){token=null;throw new Error('다시 연결해 주세요')}
+  if(!r.ok)throw new Error('캘린더 오류 '+r.status);
+  return r.json();
+}
+async function today(){
+  const a=new Date();a.setHours(0,0,0,0);const b=new Date(a);b.setDate(b.getDate()+1);
+  try{
+    const j=await api(`?singleEvents=true&orderBy=startTime&timeMin=${a.toISOString()}&timeMax=${b.toISOString()}`);
+    $('events').replaceChildren(...j.items.slice(0,5).map(e=>{
+      const d=document.createElement('div');
+      const t=e.start.dateTime?new Date(e.start.dateTime).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}):'종일';
+      d.textContent=t+' '+(e.summary||'(제목 없음)');return d}));
+    if(!j.items.length)$('events').textContent='오늘 일정이 없어요';
+  }catch(e){$('events').textContent=e.message}
+}
+$('connect').onclick=()=>{
+  if(!CLIENT_ID||!window.google){$('events').textContent='클라이언트 ID 설정이 필요해요';return}
+  tokenClient??=google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:'https://www.googleapis.com/auth/calendar.events',
+    callback:r=>{if(r.access_token){token=r.access_token;today()}else $('events').textContent='연결하지 못했어요'}});
+  tokenClient.requestAccessToken();
+};
+$('ev').onsubmit=async e=>{
+  e.preventDefault();
+  const start=new Date($('when').value),end=new Date(start.getTime()+36e5);
+  try{
+    await api('',{method:'POST',body:JSON.stringify({summary:$('title').value,start:{dateTime:start.toISOString()},end:{dateTime:end.toISOString()}})});
+    $('add').hidden=true;$('ev').reset();today();
+  }catch(err){$('add').hidden=true;$('events').textContent=err.message}
+};
+
+if(!FIREBASE.apiKey){
+  msg('설정 전이라 로그인이 꺼져 있어요');$('skip').hidden=false;
+  $('auth').onsubmit=e=>e.preventDefault();$('logout').hidden=true;
+}else{
+  const V='https://www.gstatic.com/firebasejs/10.12.2/';
+  const {initializeApp}=await import(V+'firebase-app.js');
+  const A=await import(V+'firebase-auth.js');
+  const auth=A.getAuth(initializeApp(FIREBASE));
+  const fail=e=>msg({'auth/email-already-in-use':'이미 가입한 이메일이에요. 로그인해 주세요','auth/invalid-credential':'이메일이나 비밀번호가 맞지 않아요','auth/weak-password':'비밀번호는 6자 이상이어야 해요'}[e.code]||'로그인하지 못했어요 ('+e.code+')');
+  $('auth').onsubmit=e=>{
+    e.preventDefault();
+    const f=e.submitter?.value==='up'?A.createUserWithEmailAndPassword:A.signInWithEmailAndPassword;
+    f(auth,$('email').value,$('pw').value).catch(fail);
+  };
+  A.onAuthStateChanged(auth,u=>{$('login').hidden=!!u;if(!u){token=null;$('events').textContent='아직 연결 전이에요';oneTap()}});
+  $('logout').onclick=()=>{window.google?.accounts.id.disableAutoSelect();A.signOut(auth)};
+  function oneTap(){
+    if(!CLIENT_ID)return;
+    if(!window.google){setTimeout(oneTap,300);return}
+    google.accounts.id.initialize({client_id:CLIENT_ID,use_fedcm_for_prompt:true,
+      callback:r=>A.signInWithCredential(auth,A.GoogleAuthProvider.credential(r.credential)).catch(fail)});
+    google.accounts.id.renderButton($('gbtn'),{theme:'filled_black',size:'large',width:300});
+    google.accounts.id.prompt();
+  }
+}
+</script>
+</body>
+</html>
